@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 import requests
 import streamlit as st
 from posthog import Posthog
-from google import genai as _genai
 
 st.set_page_config(
     page_title="FIFA World Cup 2026",
@@ -46,7 +45,6 @@ for key, default in [
     ("compare_p2", None),
     ("calendar_tz", "UTC"),
     ("session_id", None),
-    ("chat_messages", []),
 ]:
     if key not in st.session_state:
         st.session_state[key] = default
@@ -631,113 +629,6 @@ def go_compare():
     st.session_state.selected_group = st.session_state.selected_country = None
     st.session_state.selected_player = 0
 
-def go_browse_groups():
-    track("page_viewed", view="browse_groups")
-    st.session_state.view = "browse_groups"
-    st.session_state.selected_group = st.session_state.selected_country = None
-    st.session_state.selected_player = 0
-
-def go_chatbot():
-    track("page_viewed", view="chatbot")
-    st.session_state.view = "chatbot"
-    st.session_state.selected_group = st.session_state.selected_country = None
-    st.session_state.selected_player = 0
-
-# ── G-11 AI Analyst ────────────────────────────────────────────────────────────
-@st.cache_resource
-def _gemini_client():
-    key = st.secrets.get("GEMINI_API_KEY", "")
-    if not key:
-        return None
-    return _genai.Client(api_key=key)
-
-_DIEGO_SYSTEM = """You are G-11, a passionate and witty World Cup 2026 expert analyst.
-You ONLY answer questions based on the tournament data provided below — completed fixtures, player stats, and squad info.
-Do not speculate beyond the data. Be concise, insightful, and speak like someone who loves the game.
-If asked something not covered by the data, say you can only speak to what's happening at WC 2026.
-
-{context}
-
-=== CONVERSATION ===
-"""
-
-@st.cache_data(ttl=3600)
-def _build_context():
-    players = load_data()
-    fixtures = load_fixtures()
-    _PLAYED = {"FT", "AET", "PEN"}
-    lines = [
-        "FIFA World Cup 2026 | USA · Canada · Mexico | 48 teams, 104 fixtures, 1,248 players",
-        "",
-        "COMPLETED FIXTURES:",
-    ]
-    for f in sorted(fixtures, key=lambda x: x["date"]):
-        if f.get("status") in _PLAYED:
-            lines.append(
-                f"  {f['date']} | {f['round']} | "
-                f"{f['home_team']} {f['home_goals']}-{f['away_goals']} {f['away_team']}"
-            )
-    lines += ["", "ALL SQUAD PLAYERS (WC 2026):"]
-    for squad in players.values():
-        for p in squad:
-            agg = p.get("wc_aggregates")
-            if agg and agg.get("appearances", 0):
-                g = agg.get("goals", {})
-                lines.append(
-                    f"  {p['player']} | {p['country_for_app']} | {p['position']} | {p['club']} | "
-                    f"Apps:{agg['appearances']} Min:{agg['games']['minutes']} "
-                    f"Rating:{agg['games'].get('rating','N/A')} "
-                    f"Goals:{g.get('total',0)} Assists:{g.get('assists',0)} "
-                    f"Shots:{agg['shots']['total']} OnTarget:{agg['shots']['on']} "
-                    f"Passes:{agg['passes']['total']} PassAcc:{agg['passes']['accuracy']}% "
-                    f"Tackles:{agg['tackles']['total']} "
-                    f"Yellow:{agg['cards']['yellow']} Red:{agg['cards']['red']} "
-                    f"Saves:{g.get('saves',0)} Offsides:{agg.get('offsides',0)}"
-                )
-                for perf in sorted(
-                    p.get("wc_match_performances") or [],
-                    key=lambda x: x.get("date", ""),
-                ):
-                    pg  = perf.get("goals",   {}) or {}
-                    ps  = perf.get("shots",   {}) or {}
-                    pp  = perf.get("passes",  {}) or {}
-                    pt  = perf.get("tackles", {}) or {}
-                    pc  = perf.get("cards",   {}) or {}
-                    pga = perf.get("games",   {}) or {}
-                    acc = pp.get("accuracy")
-                    acc_str = f"{acc:.0f}%" if isinstance(acc, (int, float)) else "N/A"
-                    lines.append(
-                        f"    [{perf.get('date','?')} vs {perf.get('opponent','?')} | "
-                        f"Min:{pga.get('minutes',0)} Rating:{pga.get('rating','N/A')} "
-                        f"Goals:{pg.get('total',0)} Assists:{pg.get('assists',0)} "
-                        f"Shots:{ps.get('total',0)} Passes:{pp.get('total',0)} PassAcc:{acc_str} "
-                        f"Tackles:{pt.get('total',0)} Yellow:{pc.get('yellow',0)} Red:{pc.get('red',0)}]"
-                    )
-            else:
-                lines.append(
-                    f"  {p['player']} | {p['country_for_app']} | {p['position']} | {p['club']} | No WC appearances yet"
-                )
-    return "\n".join(lines)
-
-def _ask_diego(question, history):
-    client = _gemini_client()
-    if not client:
-        return "G-11 is unavailable — add GEMINI_API_KEY to Streamlit Cloud secrets to activate."
-    context = _build_context()
-    prompt = _DIEGO_SYSTEM.format(context=context)
-    for msg in history[:-1]:
-        role = "User" if msg["role"] == "user" else "G-11"
-        prompt += f"\n{role}: {msg['content']}"
-    prompt += f"\nUser: {question}\nG-11:"
-    try:
-        response = _gemini_client().models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-        )
-        return response.text.strip()
-    except Exception as e:
-        return f"G-11 ran into an issue: {e}"
-
 _KNOCKOUT_ROUND_ORDER = [
     "Final", "3rd Place Play-off", "Semi-finals", "Quarter-finals", "Round of 16", "Round of 32"
 ]
@@ -748,6 +639,27 @@ _KNOCKOUT_ROUND_COLORS = {
     "3rd Place Play-off":"#6B7280",
     "Final":             "#F59E0B",
 }
+
+def _knockout_round_rank(name):
+    """Position of a knockout round in the bracket (Final first, 3rd place right
+    after it), tolerant of API naming variants like '3rd Place Final'."""
+    n = (name or "").lower()
+    if "3rd" in n or "third" in n:
+        key = "3rd Place Play-off"
+    elif "semi" in n:
+        key = "Semi-finals"
+    elif "quarter" in n:
+        key = "Quarter-finals"
+    elif "16" in n:
+        key = "Round of 16"
+    elif "32" in n:
+        key = "Round of 32"
+    elif "final" in n:
+        key = "Final"
+    else:
+        return len(_KNOCKOUT_ROUND_ORDER)
+    return _KNOCKOUT_ROUND_ORDER.index(key)
+
 
 def _render_knockout_bracket():
     knockout = [f for f in wc_fixtures if not (f.get("round") or "").startswith("Group Stage")]
@@ -804,14 +716,13 @@ def _render_knockout_bracket():
     for f in knockout:
         by_round.setdefault(f.get("round", "Unknown"), []).append(f)
 
-    round_order = [r for r in _KNOCKOUT_ROUND_ORDER if r in by_round]
-    for r in by_round:
-        if r not in round_order:
-            round_order.append(r)
+    round_order = sorted(by_round, key=_knockout_round_rank)
 
     for round_name in round_order:
         fixtures = sorted(by_round[round_name], key=lambda x: x.get("date", ""))
-        color = _KNOCKOUT_ROUND_COLORS.get(round_name, "#94A3B8")
+        canon = _KNOCKOUT_ROUND_ORDER[_knockout_round_rank(round_name)] \
+            if _knockout_round_rank(round_name) < len(_KNOCKOUT_ROUND_ORDER) else round_name
+        color = _KNOCKOUT_ROUND_COLORS.get(canon, "#94A3B8")
         st.markdown(
             f"<div style='font-size:0.75rem;font-weight:700;letter-spacing:2px;color:{color};"
             f"text-transform:uppercase;margin:1.2rem 0 0.4rem 0'>{round_name}</div>",
@@ -826,77 +737,6 @@ def _render_knockout_bracket():
             for fixture in fixtures:
                 _render_match_card(_enrich(fixture), team_id_to_group, show_date=True)
 
-
-def render_browse_groups():
-    render_banner()
-
-    back_col, _ = st.columns([1, 9])
-    with back_col:
-        if st.button("← Home"):
-            go_home(); st.rerun()
-
-    st.markdown("<h2 style='margin:0.5rem 0 1rem 0'>🌍 Browse Groups</h2>",
-                unsafe_allow_html=True)
-
-    for row_start in range(0, 12, 4):
-        cols = st.columns(4, gap="small")
-        for ci, group in enumerate(GROUP_LETTERS[row_start:row_start + 4]):
-            color = GROUP_COLORS[group]
-            with cols[ci]:
-                st.markdown(
-                    f"<div class='group-card' style='--g-color:{color}'>"
-                    f"<div class='group-label'>Group {group}</div>"
-                    f"<div class='group-countries'>"
-                    + "".join(f"<div>{COUNTRY_DISPLAY.get(c, c)}</div>" for c in GROUPS[group])
-                    + "</div></div>",
-                    unsafe_allow_html=True,
-                )
-                if st.button(f"Group {group}", key=f"bg_grp_{group}"):
-                    go_group(group); st.rerun()
-
-
-def render_chatbot():
-    render_banner()
-    if st.button("← Home"):
-        go_home(); st.rerun()
-
-    st.markdown("## ⚽ Ask G-11")
-    st.markdown(
-        "*Your expert WC 2026 analyst. Ask about players, results, standings, or form — "
-        "all grounded in live tournament data.*"
-    )
-
-    if st.button("Clear chat", type="secondary"):
-        st.session_state.chat_messages = []
-        st.rerun()
-
-    for msg in st.session_state.chat_messages:
-        avatar = "⚽" if msg["role"] == "assistant" else None
-        with st.chat_message(msg["role"], avatar=avatar):
-            st.write(msg["content"])
-
-    # Auto-answer when a question arrives pre-loaded from the home page
-    if st.session_state.chat_messages and st.session_state.chat_messages[-1]["role"] == "user":
-        with st.chat_message("assistant", avatar="⚽"):
-            with st.spinner("G-11 is analyzing..."):
-                reply = _ask_diego(
-                    st.session_state.chat_messages[-1]["content"],
-                    st.session_state.chat_messages,
-                )
-            st.write(reply)
-        st.session_state.chat_messages.append({"role": "assistant", "content": reply})
-        st.rerun()
-
-    if prompt := st.chat_input("Ask G-11 anything about WC 2026..."):
-        st.session_state.chat_messages.append({"role": "user", "content": prompt})
-        with st.chat_message("user"):
-            st.write(prompt)
-        with st.chat_message("assistant", avatar="⚽"):
-            with st.spinner("G-11 is analyzing..."):
-                reply = _ask_diego(prompt, st.session_state.chat_messages)
-            st.write(reply)
-        st.session_state.chat_messages.append({"role": "assistant", "content": reply})
-        st.rerun()
 
 # ── Banner ─────────────────────────────────────────────────────────────────────
 def render_banner():
@@ -1585,59 +1425,34 @@ def render_compare():
 def render_home():
     render_banner()
 
-    # ── G-11 Hero ──────────────────────────────────────────────────────────────
-    st.markdown("""
-    <div style="background:linear-gradient(135deg,#0f172a 0%,#0d2340 100%);
-                border:1px solid #1e40af; border-radius:14px;
-                padding:1.2rem 1.5rem 0.8rem; margin-bottom:0.75rem;
-                display:flex; align-items:center; gap:1.2rem;">
-      <div style="flex:1;">
-        <div style="font-size:1.05rem;font-weight:800;color:white;margin-bottom:3px;">⚽ Ask G-11</div>
-        <div style="font-size:0.8rem;color:#93C5FD;">
-          AI analyst grounded in live WC 2026 data — results, players &amp; stats updated hourly.
-        </div>
-      </div>
-      <img src="app/static/ciao.webp"
-           style="height:90px;object-fit:contain;flex-shrink:0;">
-    </div>
-    """, unsafe_allow_html=True)
-
-    sq1, sq2, sq3 = st.columns(3)
-    for col, q in zip(
-        [sq1, sq2, sq3],
-        [
-            "How many passes has Caicedo completed at this World Cup?",
-            "Which defender has the most tackles so far?",
-            "Who has the best pass accuracy among midfielders?",
-        ],
-    ):
-        with col:
-            if st.button(q, use_container_width=True):
-                st.session_state.chat_messages = [{"role": "user", "content": q}]
-                go_chatbot()
-                st.rerun()
-
-    with st.form("g11_home_form", clear_on_submit=True, border=False):
-        fc1, fc2 = st.columns([5, 1])
-        with fc1:
-            home_q = st.text_input(
-                "home_q", placeholder="Or type your own question...",
-                label_visibility="collapsed",
-            )
-        with fc2:
-            home_submitted = st.form_submit_button("Ask →", use_container_width=True)
-    if home_submitted and home_q.strip():
-        st.session_state.chat_messages = [{"role": "user", "content": home_q.strip()}]
-        go_chatbot()
-        st.rerun()
-
+    # ── Groups ─────────────────────────────────────────────────────────────────
+    st.markdown("<h3 style='margin:0.5rem 0 0.75rem 0'>🌍 Groups</h3>",
+                unsafe_allow_html=True)
+    for row_start in range(0, 12, 4):
+        cols = st.columns(4, gap="small")
+        for ci, group in enumerate(GROUP_LETTERS[row_start:row_start + 4]):
+            color = GROUP_COLORS[group]
+            with cols[ci]:
+                st.markdown(
+                    f"<div class='group-card' style='--g-color:{color}'>"
+                    f"<div class='group-label'>Group {group}</div>"
+                    f"<div class='group-countries'>"
+                    + "".join(f"<div>{COUNTRY_DISPLAY.get(c, c)}</div>" for c in GROUPS[group])
+                    + "</div></div>",
+                    unsafe_allow_html=True,
+                )
+                if st.button(f"Group {group}", key=f"home_grp_{group}"):
+                    go_group(group); st.rerun()
     st.markdown("")
 
+    st.markdown("<h3 style='margin:0.5rem 0 0.25rem 0'>🏆 Knockout Stage</h3>",
+                unsafe_allow_html=True)
+    _render_knockout_bracket()
+
+    st.divider()
+
     # ── Secondary nav ──────────────────────────────────────────────────────────
-    _c0, _c1, _c2, _c3 = st.columns(4)
-    with _c0:
-        if st.button("🌍 Browse Groups →", use_container_width=True):
-            go_browse_groups(); st.rerun()
+    _c1, _c2, _c3 = st.columns(3)
     with _c1:
         if st.button("📊 Standings & Leaderboards →", use_container_width=True):
             go_standings(); st.rerun()
@@ -1698,9 +1513,6 @@ def render_home():
                 st.caption(f"Showing first 25 of {len(results)} results — refine your search to narrow down.")
         st.divider()
 
-    st.markdown("<h3 style='margin:0.5rem 0 0.25rem 0'>🏆 Knockout Stage</h3>",
-                unsafe_allow_html=True)
-    _render_knockout_bracket()
 
 # ── VIEW: GROUP ────────────────────────────────────────────────────────────────
 def render_group():
@@ -2043,8 +1855,6 @@ elif view == "country":   render_country()
 elif view == "standings": render_standings()
 elif view == "calendar":  render_calendar()
 elif view == "compare":      render_compare()
-elif view == "browse_groups": render_browse_groups()
-elif view == "chatbot":      render_chatbot()
 
 # ── Footer ─────────────────────────────────────────────────────────────────────
 st.markdown(
