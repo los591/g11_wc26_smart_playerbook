@@ -1438,32 +1438,6 @@ def render_home():
             go_compare(); st.rerun()
     st.markdown("")
 
-    # ── Groups ─────────────────────────────────────────────────────────────────
-    st.markdown("<h3 style='margin:0.5rem 0 0.75rem 0'>🌍 Groups</h3>",
-                unsafe_allow_html=True)
-    for row_start in range(0, 12, 4):
-        cols = st.columns(4, gap="small")
-        for ci, group in enumerate(GROUP_LETTERS[row_start:row_start + 4]):
-            color = GROUP_COLORS[group]
-            with cols[ci]:
-                st.markdown(
-                    f"<div class='group-card' style='--g-color:{color}'>"
-                    f"<div class='group-label'>Group {group}</div>"
-                    f"<div class='group-countries'>"
-                    + "".join(f"<div>{COUNTRY_DISPLAY.get(c, c)}</div>" for c in GROUPS[group])
-                    + "</div></div>",
-                    unsafe_allow_html=True,
-                )
-                if st.button(f"Group {group}", key=f"home_grp_{group}"):
-                    go_group(group); st.rerun()
-    st.markdown("")
-
-    st.markdown("<h3 style='margin:0.5rem 0 0.25rem 0'>🏆 Knockout Stage</h3>",
-                unsafe_allow_html=True)
-    _render_knockout_bracket()
-
-    st.divider()
-
     query = st.text_input(
         "🔍 Search for a player or club — e.g. Mbappé, Messi, Pedri, Real Madrid...",
         placeholder="Name or club...",
@@ -1513,6 +1487,29 @@ def render_home():
                 st.caption(f"Showing first 25 of {len(results)} results — refine your search to narrow down.")
         st.divider()
 
+    # ── Groups ─────────────────────────────────────────────────────────────────
+    st.markdown("<h3 style='margin:0.5rem 0 0.75rem 0'>🌍 Groups</h3>",
+                unsafe_allow_html=True)
+    for row_start in range(0, 12, 4):
+        cols = st.columns(4, gap="small")
+        for ci, group in enumerate(GROUP_LETTERS[row_start:row_start + 4]):
+            color = GROUP_COLORS[group]
+            with cols[ci]:
+                st.markdown(
+                    f"<div class='group-card' style='--g-color:{color}'>"
+                    f"<div class='group-label'>Group {group}</div>"
+                    f"<div class='group-countries'>"
+                    + "".join(f"<div>{COUNTRY_DISPLAY.get(c, c)}</div>" for c in GROUPS[group])
+                    + "</div></div>",
+                    unsafe_allow_html=True,
+                )
+                if st.button(f"Group {group}", key=f"home_grp_{group}"):
+                    go_group(group); st.rerun()
+    st.markdown("")
+
+    st.markdown("<h3 style='margin:0.5rem 0 0.25rem 0'>🏆 Knockout Stage</h3>",
+                unsafe_allow_html=True)
+    _render_knockout_bracket()
 
 # ── VIEW: GROUP ────────────────────────────────────────────────────────────────
 def render_group():
