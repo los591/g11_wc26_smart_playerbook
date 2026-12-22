@@ -1425,6 +1425,19 @@ def render_compare():
 def render_home():
     render_banner()
 
+    # ── Secondary nav ──────────────────────────────────────────────────────────
+    _c1, _c2, _c3 = st.columns(3)
+    with _c1:
+        if st.button("📊 Standings & Leaderboards →", use_container_width=True):
+            go_standings(); st.rerun()
+    with _c2:
+        if st.button("📅 Match Calendar →", use_container_width=True):
+            go_calendar(); st.rerun()
+    with _c3:
+        if st.button("⚔️ Compare Players →", use_container_width=True):
+            go_compare(); st.rerun()
+    st.markdown("")
+
     # ── Groups ─────────────────────────────────────────────────────────────────
     st.markdown("<h3 style='margin:0.5rem 0 0.75rem 0'>🌍 Groups</h3>",
                 unsafe_allow_html=True)
@@ -1450,19 +1463,6 @@ def render_home():
     _render_knockout_bracket()
 
     st.divider()
-
-    # ── Secondary nav ──────────────────────────────────────────────────────────
-    _c1, _c2, _c3 = st.columns(3)
-    with _c1:
-        if st.button("📊 Standings & Leaderboards →", use_container_width=True):
-            go_standings(); st.rerun()
-    with _c2:
-        if st.button("📅 Match Calendar →", use_container_width=True):
-            go_calendar(); st.rerun()
-    with _c3:
-        if st.button("⚔️ Compare Players →", use_container_width=True):
-            go_compare(); st.rerun()
-    st.markdown("")
 
     query = st.text_input(
         "🔍 Search for a player or club — e.g. Mbappé, Messi, Pedri, Real Madrid...",
